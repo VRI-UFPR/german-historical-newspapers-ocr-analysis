@@ -1,3 +1,6 @@
 # Ignorar dataset
 /images
 /annotations
+
+# Ignorar logs
+/*.log
