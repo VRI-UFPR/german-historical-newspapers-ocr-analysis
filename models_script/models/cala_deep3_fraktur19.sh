@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+docker run --rm \
+  -u "$(id -u)" \
+  -e HOME=/tmp \
+  --shm-size 4g \
+  -v "$PWD:/data" \
+  -v ocrd-models:/models \
+  -w /data \
+  ocrd/all:maximum \
+  ocrd-calamari-recognize \
+    -I OCR-D-PAGE \
+    -O OCR-D-OCR-CALA-DEEP3-FRAKTUR19 \
+    -P checkpoint_dir deep3_fraktur19 \
+    -P textequiv_level line \
+    -P device -1
