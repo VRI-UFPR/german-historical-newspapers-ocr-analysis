@@ -42,10 +42,10 @@ echo "timestamp,container,cpu_percent,memory_usage,memory_percent" > "$RESOURCE_
 } > "$RESULTS_DIR/environment.txt" 2>&1
 
 
-# RESET
-echo "Resetting environment..."
+# INITIALIZE ENVIRONMENT
+echo "Initializing environment..."
 
-bash models_script/reset.sh
+bash models_script/init_environment.sh
 
 if [ $? -ne 0 ]; then
     echo "Reset failed. Aborting."
