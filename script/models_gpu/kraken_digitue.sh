@@ -13,6 +13,6 @@ docker run --rm \
   ocrd/all:maximum-cuda \
   ocrd-kraken-recognize \
     -I OCR-D-BIN \
-    -O OCR-D-OCR-KRAKEN-DIGITUE \
+    -O OCR-D-OCR-KRAKEN-DIGITUE-GPU \
     -P model digitue.mlmodel \
     -P device cuda:0

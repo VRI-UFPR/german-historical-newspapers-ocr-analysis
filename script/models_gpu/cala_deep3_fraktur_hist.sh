@@ -14,6 +14,6 @@ docker run --rm \
   ocrd-calamari-recognize \
     -I OCR-D-BIN \
     -O OCR-D-OCR-CALA-DEEP3-FRAKTUR-HIST \
-    -P checkpoint_dir deep3_fraktur-hist \
+    -P checkpoint_dir deep3_fraktur-hist-GPU \
     -P textequiv_level line \
     -P device 0

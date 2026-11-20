@@ -12,6 +12,6 @@ docker run --rm \
   ocrd/all:maximum \
   ocrd-kraken-recognize \
     -I OCR-D-BIN \
-    -O OCR-D-OCR-KRAKEN-DIGITUE \
+    -O OCR-D-OCR-KRAKEN-DIGITUE-CPU \
     -P model digitue.mlmodel \
     -P device cpu

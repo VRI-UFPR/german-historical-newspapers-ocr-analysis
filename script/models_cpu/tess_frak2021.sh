@@ -12,7 +12,7 @@ docker run --rm \
   ocrd/all:maximum \
   ocrd-tesserocr-recognize \
     -I OCR-D-PAGE \
-    -O OCR-D-OCR-TESS-FRAK2021 \
+    -O OCR-D-OCR-TESS-FRAK2021-CPU \
     -P segmentation_level none \
     -P textequiv_level line \
     -P model frak2021

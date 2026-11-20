@@ -12,7 +12,7 @@ docker run --rm \
   ocrd/all:maximum \
   ocrd-calamari-recognize \
     -I OCR-D-BIN \
-    -O OCR-D-OCR-CALA-DEEP3-FRAKTUR-HIST \
+    -O OCR-D-OCR-CALA-DEEP3-FRAKTUR-HIST-CPU\
     -P checkpoint_dir deep3_fraktur-hist \
     -P textequiv_level line \
     -P device -1

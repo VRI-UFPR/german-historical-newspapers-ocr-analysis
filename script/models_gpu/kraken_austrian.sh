@@ -13,6 +13,6 @@ docker run --rm \
   ocrd/all:maximum-cuda \
   ocrd-kraken-recognize \
     -I OCR-D-BIN \
-    -O OCR-D-OCR-KRAKEN-AUSTRIAN \
+    -O OCR-D-OCR-KRAKEN-AUSTRIAN-GPU \
     -P model austriannewspapers.mlmodel \
     -P device cuda:0

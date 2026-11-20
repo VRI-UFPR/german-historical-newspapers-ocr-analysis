@@ -12,7 +12,7 @@ docker run --rm \
   ocrd/all:maximum \
   ocrd-tesserocr-recognize \
     -I OCR-D-PAGE \
-    -O OCR-D-OCR-TESS-DEU-LATF \
+    -O OCR-D-OCR-TESS-DEU-LATF-CPU \
     -P segmentation_level none \
     -P textequiv_level line \
     -P model deu_latf
