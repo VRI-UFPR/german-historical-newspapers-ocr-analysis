@@ -2,6 +2,7 @@
 set -euo pipefail
 
 docker run --rm \
+  --name "${CONTAINER_NAME:-ocrd_cpu_cala_deep3_fraktur_hist_$$}" \
   -u "$(id -u)" \
   -e HOME=/tmp \
   --shm-size 4g \
@@ -9,9 +10,9 @@ docker run --rm \
   -v ocrd-models:/models \
   -w /data \
   ocrd/all:maximum \
-  ocrd-tesserocr-recognize \
-    -I OCR-D-PAGE \
-    -O OCR-D-OCR-TESS-DEU-LATF \
-    -P segmentation_level none \
+  ocrd-calamari-recognize \
+    -I OCR-D-BIN \
+    -O OCR-D-OCR-CALA-DEEP3-FRAKTUR-HIST \
+    -P checkpoint_dir deep3_fraktur-hist \
     -P textequiv_level line \
-    -P model deu_latf
+    -P device -1

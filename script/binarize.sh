@@ -1,3 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
 docker run --rm \
   -u "$(id -u)" \
   -e HOME=/tmp \

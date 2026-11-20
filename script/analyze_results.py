@@ -1,3 +1,4 @@
+import argparse
 import csv
 import re
 import statistics
@@ -14,10 +15,11 @@ from rapidfuzz.distance import Levenshtein
 # paths and models
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-RESULTS_DIR = PROJECT_DIR / "results"
-OUTPUT_DIR = RESULTS_DIR / "analysis"
+DEFAULT_RESULTS_DIR = PROJECT_DIR / "results"
 MANIFEST_PATH = PROJECT_DIR / "manifest.txt"
 GROUND_TRUTH_DIR = PROJECT_DIR / "annotations"
+
+DEVICES = ("gpu", "cpu")
 
 MODELS = {
     "cala_deep3_fraktur19": {
@@ -359,7 +361,8 @@ def get_execution_info(results_rows):
         if not script_name:
             continue
 
-        info[script_name] = {
+        device = (row.get("device") or "cpu").strip().lower()
+        info[(device, script_name)] = {
             "start": parse_timestamp(row.get("start_time")),
             "end": parse_timestamp(row.get("end_time")),
             "wall_time_seconds": parse_number(row.get("wall_time_seconds")),
@@ -415,6 +418,89 @@ def summarize_resources(execution, resource_rows):
     }
 
 
+def summarize_gpu_resources(execution, gpu_resource_rows):
+    start = execution.get("start")
+    end = execution.get("end")
+
+    if start is None or end is None or not gpu_resource_rows:
+        return {}
+
+    samples = []
+    gpu_names = set()
+
+    for row in gpu_resource_rows:
+        timestamp = parse_timestamp(row.get("timestamp"))
+        if timestamp is None or not (start <= timestamp < end):
+            continue
+
+        gpu_util = parse_number(row.get("gpu_util_percent"))
+        mem_used_mib = parse_number(row.get("memory_used_mib"))
+        mem_used_gib = mem_used_mib / 1024 if mem_used_mib is not None else None
+        mem_util = parse_number(row.get("memory_util_percent"))
+        power_w = parse_number(row.get("power_draw_w"))
+        temp_c = parse_number(row.get("temperature_c"))
+
+        if (
+            gpu_util is None
+            and mem_used_gib is None
+            and mem_util is None
+            and power_w is None
+            and temp_c is None
+        ):
+            continue
+
+        samples.append((gpu_util, mem_used_gib, mem_util, power_w, temp_c))
+        gpu_name = (row.get("gpu_name") or "").strip()
+        if gpu_name and gpu_name != "--":
+            gpu_names.add(gpu_name)
+
+    gpu_util_values = [s[0] for s in samples if s[0] is not None]
+    mem_gib_values = [s[1] for s in samples if s[1] is not None]
+    mem_util_values = [s[2] for s in samples if s[2] is not None]
+    power_values = [s[3] for s in samples if s[3] is not None]
+    temp_values = [s[4] for s in samples if s[4] is not None]
+
+    return {
+        "gpu_resource_samples": len(samples),
+        "gpu_names": "; ".join(sorted(gpu_names)),
+        "average_gpu_util_percent": mean(gpu_util_values),
+        "peak_gpu_util_percent": max(gpu_util_values) if gpu_util_values else None,
+        "average_gpu_memory_gib": mean(mem_gib_values),
+        "peak_gpu_memory_gib": max(mem_gib_values) if mem_gib_values else None,
+        "average_gpu_memory_util_percent": mean(mem_util_values),
+        "peak_gpu_memory_util_percent": (
+            max(mem_util_values) if mem_util_values else None
+        ),
+        "average_gpu_power_w": mean(power_values),
+        "peak_gpu_power_w": max(power_values) if power_values else None,
+        "average_gpu_temp_c": mean(temp_values),
+        "peak_gpu_temp_c": max(temp_values) if temp_values else None,
+    }
+
+
+def discover_model_runs(output_root):
+    runs = []
+    has_device_dirs = any((output_root / device).is_dir() for device in DEVICES)
+
+    if has_device_dirs:
+        for device in DEVICES:
+            device_dir = output_root / device
+            if not device_dir.is_dir():
+                continue
+            for model_key, model in MODELS.items():
+                folder = device_dir / model["folder"]
+                if folder.is_dir():
+                    runs.append((device, model_key, model, folder))
+    else:
+        # Backward compatibility with flat output/ directories (CPU-only runs)
+        for model_key, model in MODELS.items():
+            folder = output_root / model["folder"]
+            if folder.is_dir():
+                runs.append(("cpu", model_key, model, folder))
+
+    return runs
+
+
 # Exporting
 
 def write_csv(path, rows, columns):
@@ -424,11 +510,14 @@ def write_csv(path, rows, columns):
         writer.writerows(rows)
 
 
-def summarize_models(page_rows):
+def summarize_models(page_rows, model_runs):
     summaries = []
 
-    for model_key, model in MODELS.items():
-        rows = [row for row in page_rows if row["model_key"] == model_key]
+    for device, model_key, model, _ in model_runs:
+        rows = [
+            row for row in page_rows
+            if row["device"] == device and row["model_key"] == model_key
+        ]
         if not rows:
             continue
 
@@ -442,6 +531,7 @@ def summarize_models(page_rows):
 
         summaries.append({
             "model": model["name"],
+            "device": device,
             "pages_evaluated": len(rows),
             "corpus_CER": char_errors / reference_characters
             if reference_characters else None,
@@ -469,22 +559,49 @@ def summarize_models(page_rows):
     return summaries
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Analyze OCR experiment results (GPU and CPU)."
+    )
+    parser.add_argument(
+        "results_dir",
+        nargs="?",
+        default=str(DEFAULT_RESULTS_DIR),
+        help="Path to the results directory (default: ./results)",
+    )
+    return parser.parse_args()
+
+
 def main():
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    args = parse_args()
+    results_dir = Path(args.results_dir).resolve()
+    output_dir = results_dir / "analysis"
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     page_ids = read_manifest(MANIFEST_PATH)
-    results_rows = read_csv(RESULTS_DIR / "results.csv")
-    resource_rows = read_csv(RESULTS_DIR / "resource_usage.csv")
+    results_rows = read_csv(results_dir / "results.csv")
+    resource_rows = read_csv(results_dir / "resource_usage.csv")
 
+    gpu_resource_path = results_dir / "gpu_resource_usage.csv"
+    gpu_resource_rows = (
+        read_csv(gpu_resource_path) if gpu_resource_path.exists() else []
+    )
+
+    print(f"Results directory: {results_dir}")
     print(f"Pages used: {len(page_ids)}")
     print("Indexing GT pages...")
     ground_truth_index = build_xml_index(GROUND_TRUTH_DIR)
 
+    model_runs = discover_model_runs(results_dir / "output")
+    if not model_runs:
+        raise FileNotFoundError(
+            f"No model output directories found under {results_dir / 'output'}"
+        )
+
     prediction_indexes = {}
-    for model_key, model in MODELS.items():
-        folder = RESULTS_DIR / "output" / model["folder"]
-        print(f" Indexing {model['name']}...")
-        prediction_indexes[model_key] = build_xml_index(folder)
+    for device, model_key, model, folder in model_runs:
+        print(f" Indexing [{device.upper()}] {model['name']}...")
+        prediction_indexes[(device, model_key)] = build_xml_index(folder)
 
     execution_info = get_execution_info(results_rows)
 
@@ -500,6 +617,7 @@ def main():
             missing_rows.append({
                 "page_id": page_id,
                 "file": "ground truth",
+                "device": "",
                 "reason": "PAGE-XML not found",
             })
             continue
@@ -511,18 +629,18 @@ def main():
             missing_rows.append({
                 "page_id": page_id,
                 "file": "ground truth",
+                "device": "",
                 "reason": str(error),
             })
             continue
 
-        for model_key, model in MODELS.items():
-            prediction_folder = RESULTS_DIR / "output" / model["folder"]
+        for device, model_key, model, prediction_folder in model_runs:
             expected_name = (
                 prediction_folder
                 / f"{model['folder']}_annotations_{page_id}.xml"
             )
             pred_path = find_page_xml(
-                prediction_indexes[model_key],
+                prediction_indexes[(device, model_key)],
                 page_id,
                 expected_name=expected_name,
             )
@@ -531,6 +649,7 @@ def main():
                 missing_rows.append({
                     "page_id": page_id,
                     "file": model["name"],
+                    "device": device,
                     "reason": "PAGE-XML not found",
                 })
                 continue
@@ -542,6 +661,7 @@ def main():
                 missing_rows.append({
                     "page_id": page_id,
                     "file": model["name"],
+                    "device": device,
                     "reason": str(error),
                 })
                 continue
@@ -552,6 +672,7 @@ def main():
                 "page_id": page_id,
                 "model_key": model_key,
                 "model": model["name"],
+                "device": device,
                 "gt_lines": gt_line_count,
                 "prediction_lines": pred_line_count,
                 **{key: value for key, value in metrics.items() if key != "confusions"},
@@ -559,7 +680,7 @@ def main():
 
             for (reference_char, predicted_char), count in metrics["confusions"].items():
                 confusion_totals[
-                    (model["name"], reference_char, predicted_char)
+                    (model["name"], device, reference_char, predicted_char)
                 ] += count
 
     if not page_rows:
@@ -568,23 +689,23 @@ def main():
         )
 
     print("Calculating summaries...")
-    model_summary = summarize_models(page_rows)
+    model_summary = summarize_models(page_rows, model_runs)
 
-    # Page difficult
-    page_cers = defaultdict(list)
+    # Page difficult (average per unique model first so GPU+CPU models aren't double-weighted)
+    page_model_cers = defaultdict(lambda: defaultdict(list))
     for row in page_rows:
         if row["CER"] is not None:
-            page_cers[row["page_id"]].append(row["CER"])
+            page_model_cers[row["page_id"]][row["model_key"]].append(row["CER"])
 
-    difficulty_rows = [
-        {
+    difficulty_rows = []
+    for page_id, model_cers in page_model_cers.items():
+        per_model_values = [mean(values) for values in model_cers.values()]
+        difficulty_rows.append({
             "page_id": page_id,
-            "models_available": len(values),
-            "mean_CER_across_models": mean(values),
-            "median_CER_across_models": statistics.median(values),
-        }
-        for page_id, values in page_cers.items()
-    ]
+            "models_available": len(per_model_values),
+            "mean_CER_across_models": mean(per_model_values),
+            "median_CER_across_models": statistics.median(per_model_values),
+        })
     difficulty_rows.sort(
         key=lambda row: row["mean_CER_across_models"],
         reverse=True,
@@ -593,22 +714,40 @@ def main():
     confusion_rows = [
         {
             "model": model,
+            "device": device,
             "reference_character": reference_char,
             "recognized_character": predicted_char,
             "count": count,
         }
-        for (model, reference_char, predicted_char), count
+        for (model, device, reference_char, predicted_char), count
         in confusion_totals.most_common()
     ]
 
+    execution_keys = []
+    seen_keys = set()
+    for device in DEVICES:
+        for model_key in MODELS:
+            key = (device, model_key)
+            if key in execution_info or key in prediction_indexes:
+                execution_keys.append(key)
+                seen_keys.add(key)
+    for key in execution_info:
+        if key not in seen_keys:
+            execution_keys.append(key)
+
     execution_summary = []
-    for model_key, model in MODELS.items():
-        execution = execution_info.get(model_key, {})
+    for device, model_key in execution_keys:
+        model_name = (
+            MODELS[model_key]["name"] if model_key in MODELS else model_key
+        )
+        execution = execution_info.get((device, model_key), {})
         resources = summarize_resources(execution, resource_rows)
+        gpu_resources = summarize_gpu_resources(execution, gpu_resource_rows)
 
         wall_time = execution.get("wall_time_seconds")
         execution_summary.append({
-            "model": model["name"],
+            "model": model_name,
+            "device": device,
             "script": model_key,
             "start_time": execution.get("start"),
             "end_time": execution.get("end"),
@@ -616,13 +755,14 @@ def main():
             "wall_time_minutes": wall_time / 60 if wall_time is not None else None,
             "exit_code": execution.get("exit_code"),
             **resources,
+            **gpu_resources,
         })
 
     write_csv(
-        OUTPUT_DIR / "model_summary.csv",
+        output_dir / "model_summary.csv",
         model_summary,
         [
-            "model", "pages_evaluated",
+            "model", "device", "pages_evaluated",
             "corpus_CER", "mean_page_CER", "median_page_CER",
             "std_page_CER", "min_page_CER", "q1_page_CER",
             "q3_page_CER", "max_page_CER",
@@ -635,10 +775,10 @@ def main():
     )
 
     write_csv(
-        OUTPUT_DIR / "page_metrics.csv",
+        output_dir / "page_metrics.csv",
         page_rows,
         [
-            "page_id", "model", "gt_lines", "prediction_lines",
+            "page_id", "model", "device", "gt_lines", "prediction_lines",
             "reference_characters", "reference_words",
             "char_substitutions", "char_insertions", "char_deletions",
             "char_errors", "CER",
@@ -648,7 +788,7 @@ def main():
     )
 
     write_csv(
-        OUTPUT_DIR / "page_difficulty.csv",
+        output_dir / "page_difficulty.csv",
         difficulty_rows,
         [
             "page_id", "models_available",
@@ -657,32 +797,38 @@ def main():
     )
 
     write_csv(
-        OUTPUT_DIR / "character_confusions.csv",
+        output_dir / "character_confusions.csv",
         confusion_rows,
-        ["model", "reference_character", "recognized_character", "count"],
+        ["model", "device", "reference_character", "recognized_character", "count"],
     )
 
     write_csv(
-        OUTPUT_DIR / "execution_summary.csv",
+        output_dir / "execution_summary.csv",
         execution_summary,
         [
-            "model", "script", "start_time", "end_time",
+            "model", "device", "script", "start_time", "end_time",
             "wall_time_seconds", "wall_time_minutes", "exit_code",
             "resource_samples", "containers",
             "average_cpu_percent", "peak_cpu_percent",
             "average_memory_gib", "peak_memory_gib",
             "average_memory_percent", "peak_memory_percent",
+            "gpu_resource_samples", "gpu_names",
+            "average_gpu_util_percent", "peak_gpu_util_percent",
+            "average_gpu_memory_gib", "peak_gpu_memory_gib",
+            "average_gpu_memory_util_percent", "peak_gpu_memory_util_percent",
+            "average_gpu_power_w", "peak_gpu_power_w",
+            "average_gpu_temp_c", "peak_gpu_temp_c",
         ],
     )
 
     write_csv(
-        OUTPUT_DIR / "missing_files.csv",
+        output_dir / "missing_files.csv",
         missing_rows,
-        ["page_id", "file", "reason"],
+        ["page_id", "file", "device", "reason"],
     )
 
     print("\nAnalysis done.")
-    print(f"Results save in: {OUTPUT_DIR}")
+    print(f"Results save in: {output_dir}")
     print(f"Pages evaluated: {len(page_rows)}")
     print(f"Invalid files: {len(missing_rows)}")
     print("\nFiles generated:")

@@ -2,6 +2,7 @@
 set -euo pipefail
 
 docker run --rm \
+  --name "${CONTAINER_NAME:-ocrd_cpu_kraken_digitue_$$}" \
   -u "$(id -u)" \
   -e HOME=/tmp \
   --shm-size 4g \
@@ -9,9 +10,8 @@ docker run --rm \
   -v ocrd-models:/models \
   -w /data \
   ocrd/all:maximum \
-  ocrd-tesserocr-recognize \
-    -I OCR-D-PAGE \
-    -O OCR-D-OCR-TESS-FRAK2021 \
-    -P segmentation_level none \
-    -P textequiv_level line \
-    -P model frak2021
+  ocrd-kraken-recognize \
+    -I OCR-D-BIN \
+    -O OCR-D-OCR-KRAKEN-DIGITUE \
+    -P model digitue.mlmodel \
+    -P device cpu
