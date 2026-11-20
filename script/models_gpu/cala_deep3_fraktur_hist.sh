@@ -13,7 +13,7 @@ docker run --rm \
   ocrd/all:maximum-cuda \
   ocrd-calamari-recognize \
     -I OCR-D-BIN \
-    -O OCR-D-OCR-CALA-DEEP3-FRAKTUR-HIST \
-    -P checkpoint_dir deep3_fraktur-hist-GPU \
+    -O OCR-D-OCR-CALA-DEEP3-FRAKTUR-HIST-GPU \
+    -P checkpoint_dir deep3_fraktur-hist \
     -P textequiv_level line \
     -P device 0
